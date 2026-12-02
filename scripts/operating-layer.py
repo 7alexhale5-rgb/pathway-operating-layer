@@ -9003,8 +9003,10 @@ def run_work_start(args, paths):
                 if prepared is not None:
                     updates.update(development_protocol_required=True, project=checklist_project)
                 item = update_work_item(paths, wid, **updates)
-                if prepared is not None and created:
-                    development_protocol.write(paths.development_protocol_path, records + [prepared])
+                updated = (development_protocol.records_to_write(records, prepared, created)
+                           if prepared is not None else None)
+                if updated is not None:
+                    development_protocol.write(paths.development_protocol_path, updated)
                 return {"records": [item], "findings": [], "work_id": wid}
             return _run_work_start_preflighted(args, paths, (records, prepared, created) if prepared is not None else None)
     except (OSError, ValueError, TypeError, KeyError) as exc:
@@ -9074,8 +9076,9 @@ def _run_work_start_preflighted(args, paths, protocol_preflight=None):
     )
     if protocol_preflight is not None:
         records, protocol, created = protocol_preflight
-        if created:
-            development_protocol.write(paths.development_protocol_path, records + [protocol])
+        updated = development_protocol.records_to_write(records, protocol, created)
+        if updated is not None:
+            development_protocol.write(paths.development_protocol_path, updated)
     dashboard = build_daily_dashboard(paths)
     return {"records": [item], "findings": [], "work_id": work_id, "dashboard": str(paths.daily_dashboard_path), "daily": dashboard}
 
@@ -13768,8 +13771,9 @@ def main(argv=None):
                 # Mark the gate before the checklist write so a failed write still blocks close.
                 # Pin the work item to the checklist's absolute project so every later compare agrees.
                 update_work_item(paths, args.work_id, development_protocol_required=True, project=project)
-                if created:
-                    development_protocol.write(paths.development_protocol_path, records + [protocol])
+                updated = development_protocol.records_to_write(records, protocol, created)
+                if updated is not None:
+                    development_protocol.write(paths.development_protocol_path, updated)
                 result = {"ok": True, "protocol": protocol, "work_id": args.work_id}
         except (OSError, ValueError, TypeError, KeyError) as exc:
             result = {"ok": False, "error": str(exc)}
