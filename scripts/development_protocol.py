@@ -166,12 +166,25 @@ def prepare_start(records, work_id, project, goal, required=None, *, lane=None, 
     return record, True
 
 
+def records_to_write(records, record, created):
+    """Store contents after prepare_start, or None when disk already holds exactly this record.
+    An existing record can change in preflight (validate_identity canonicalizes the project and
+    may reopen steps), so callers must persist it, not only new records."""
+    if created:
+        return records + [record]
+    i = next(i for i, r in enumerate(records) if r["work_id"] == record["work_id"])
+    if records[i] == record:
+        return None
+    return records[:i] + [record] + records[i + 1:]
+
+
 def start(path, work_id, project, goal, required=None, *, lane=None, ui=None):
     with locked(path):
         records = read(path)
         record, created = prepare_start(records, work_id, project, goal, required, lane=lane, ui=ui)
-        if created:
-            write(path, records + [record])
+        updated = records_to_write(records, record, created)
+        if updated is not None:
+            write(path, updated)
         return record
 
 
@@ -216,9 +229,15 @@ def classify(path, work, lane, ui, evidence, reason, expected):
         if len(matches) != 1:
             raise ValueError("one existing protocol record required")
         original = matches[0]
-        if any(work.get(k) != original[k] for k in ("work_id", "project", "goal")):
+        if work.get("work_id") != original["work_id"]:
             raise ValueError("work identity mismatch")
-        record = refresh(copy.deepcopy(original))
+        record = copy.deepcopy(original)
+        # Same canonical identity as status/step, so equal paths spelled differently agree.
+        try:
+            validate_identity(record, (work.get("project"), work.get("goal")))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("work identity mismatch") from exc
+        refresh(record)
         if record_digest(record) != expected:
             raise ValueError("stale protocol record digest")
         p = Path(evidence).expanduser()
@@ -249,7 +268,13 @@ def classify(path, work, lane, ui, evidence, reason, expected):
         binding = dict(lane=lane, ui=ui, extra_required=sorted(extras), protected=sorted(protected),
                        policy_version=POLICY_VERSION, dependencies=deps)
         if record.get("scope_binding") == binding and not record.get("scope_invalid"):
-            return dict(ok=True, idempotent=True, record=record, **summary(record, record["work_id"]))
+            result = dict(ok=True, idempotent=True, record=record, **summary(record, record["work_id"]))
+            if record != original:
+                if scope_evidence_changed(deps):
+                    raise ValueError("scope evidence changed during classification")
+                records[records.index(original)] = record
+                write(path, records)
+            return result
         needed = requirements(record["goal"], lane, ui, extras) | protected
         history = record.setdefault("history", [])
         before = snapshot(original)
@@ -266,12 +291,14 @@ def classify(path, work, lane, ui, evidence, reason, expected):
                       legacy_protected_required=sorted(protected), legacy_extras_unknown=bool(protected),
                       scope_binding=binding, scope_dependencies=deps, scope_invalid=False,
                       policy_version=POLICY_VERSION, updated_at=now())
+        # summary() refreshes in place; run it before the write so disk matches the response.
+        result = dict(ok=True, record=record, **summary(record, record["work_id"]))
         # Re-read bound files at the commit boundary; failures leave the original store intact.
         if scope_evidence_changed(deps):
             raise ValueError("scope evidence changed during classification")
         records[records.index(original)] = record
         write(path, records)
-        return dict(ok=True, record=record, **summary(record, record["work_id"]))
+        return result
 
 
 def snapshot(record):

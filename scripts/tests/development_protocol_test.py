@@ -474,6 +474,64 @@ class LaneTests(unittest.TestCase):
             with self.assertRaises(OSError): self.classify(scope, "small", False)
         self.assertEqual(before, self.store.read_bytes())
 
+    # Cursor review 20261201-233551-6286: disk must match what start/classify return.
+    def rewrite_project(self, project):
+        records = d.read(self.store)
+        records[0]["project"] = project
+        d.write(self.store, records)
+
+    def test_start_persists_identity_changes_on_resume(self):
+        self.start(lane="normal", ui=False)
+        d.step(self.store, self.work["work_id"], "pathway", "pass", str(self.evidence), "true")
+        (self.root / "sub").mkdir()
+        self.rewrite_project(str(self.root / "sub" / ".."))  # same place, other spelling
+        returned = self.start()
+        self.assertEqual(returned["project"], str(self.root))
+        self.assertEqual(d.read(self.store)[0], returned)
+        self.rewrite_project(".")  # legacy relative identity: proof must not survive
+        cwd = os.getcwd(); os.chdir(self.root); self.addCleanup(os.chdir, cwd)
+        returned = self.start()
+        self.assertTrue(all(s["status"] == "pending" for s in returned["steps"]))
+        self.assertEqual(d.read(self.store)[0], returned)
+
+    def test_classify_writes_the_record_it_returns(self):
+        self.start(lane="normal", ui=False)
+        result = self.classify(self.scope("irreversible"), "irreversible")
+        self.assertEqual(d.read(self.store)[0], result["record"])
+        again = self.classify(self.scope("irreversible"), "irreversible")
+        self.assertTrue(again["idempotent"])
+        self.assertEqual(d.read(self.store)[0], again["record"])
+
+    def test_idempotent_classify_rechecks_evidence_before_its_write(self):
+        self.start(lane="normal", ui=False)
+        self.classify(self.scope("irreversible"), "irreversible")
+        (self.root / "sub").mkdir()
+        self.rewrite_project(str(self.root / "sub" / ".."))  # forces an idempotent write
+        rec = copy.deepcopy(d.read(self.store)[0])
+        d.validate_identity(rec, (self.work["project"], self.goal))
+        expected = d.record_digest(d.refresh(rec))
+        scope = self.scope("irreversible")
+        real = d.scope_evidence_changed
+        calls = []
+        def changes_at_commit(deps):
+            # Calls 1 and 2 are classify's two refreshes; call 3 is the check right before the write.
+            calls.append(deps)
+            return len(calls) >= 3 or real(deps)
+        with patch.object(d, "scope_evidence_changed", side_effect=changes_at_commit):
+            self.reject_unchanged(lambda: d.classify(self.store, self.work, "irreversible", False, str(scope),
+                                                     "reviewed lane", expected))
+        self.assertEqual(len(calls), 3)
+
+    def test_classify_accepts_equivalent_stored_project(self):
+        self.start(lane="normal", ui=False)
+        (self.root / "sub").mkdir()
+        self.rewrite_project(str(self.root / "sub" / ".."))
+        rec = copy.deepcopy(d.read(self.store)[0])
+        d.validate_identity(rec, (self.work["project"], self.goal))
+        result = self.classify(self.scope(), expected=d.record_digest(d.refresh(rec)))
+        self.assertEqual(result["record"]["project"], str(self.root))
+        self.assertEqual(d.read(self.store)[0]["project"], str(self.root))
+
 
 if __name__ == "__main__":
     main()
