@@ -502,6 +502,26 @@ class LaneTests(unittest.TestCase):
         self.assertTrue(again["idempotent"])
         self.assertEqual(d.read(self.store)[0], again["record"])
 
+    def test_idempotent_classify_rechecks_evidence_before_its_write(self):
+        self.start(lane="normal", ui=False)
+        self.classify(self.scope("irreversible"), "irreversible")
+        (self.root / "sub").mkdir()
+        self.rewrite_project(str(self.root / "sub" / ".."))  # forces an idempotent write
+        rec = copy.deepcopy(d.read(self.store)[0])
+        d.validate_identity(rec, (self.work["project"], self.goal))
+        expected = d.record_digest(d.refresh(rec))
+        scope = self.scope("irreversible")
+        real = d.scope_evidence_changed
+        calls = []
+        def changes_at_commit(deps):
+            # Calls 1 and 2 are classify's two refreshes; call 3 is the check right before the write.
+            calls.append(deps)
+            return len(calls) >= 3 or real(deps)
+        with patch.object(d, "scope_evidence_changed", side_effect=changes_at_commit):
+            self.reject_unchanged(lambda: d.classify(self.store, self.work, "irreversible", False, str(scope),
+                                                     "reviewed lane", expected))
+        self.assertEqual(len(calls), 3)
+
     def test_classify_accepts_equivalent_stored_project(self):
         self.start(lane="normal", ui=False)
         (self.root / "sub").mkdir()

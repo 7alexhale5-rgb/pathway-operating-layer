@@ -270,6 +270,8 @@ def classify(path, work, lane, ui, evidence, reason, expected):
         if record.get("scope_binding") == binding and not record.get("scope_invalid"):
             result = dict(ok=True, idempotent=True, record=record, **summary(record, record["work_id"]))
             if record != original:
+                if scope_evidence_changed(deps):
+                    raise ValueError("scope evidence changed during classification")
                 records[records.index(original)] = record
                 write(path, records)
             return result
