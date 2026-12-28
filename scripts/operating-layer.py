@@ -133,7 +133,6 @@ HIGH_LEVERAGE_SKILLS = {
     "build-stack",
     "review-stack",
     "closeout-stack",
-    "project-registry",
     "staged-review",
     "pfos-standard-protocol",
 }
