@@ -7304,6 +7304,15 @@ def test_research_focus_map_derivation_and_addendum_verifier():
           "no focus key still returns None")
 
 
+def test_high_leverage_skills_leave_out_the_retired_registry_skill():
+    # project-registry was retired on 2026-12-27 (claude-config PR 326), so no scan should weight that name.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("opl_skill_names", CLI)
+    opl = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(opl)
+    check("project-registry" not in opl.HIGH_LEVERAGE_SKILLS, "retired project-registry is not a high-leverage skill")
+
+
 def main():
     tests = [
         test_design_findings_route_to_design_pathway,
@@ -7406,6 +7415,7 @@ def main():
         test_learning_dampener_never_suppresses_a_pathway_with_live_findings,
         test_pathway_prompt_never_retiers_an_existing_outcome_via_work_start,
         test_artifact_filename_dates_use_local_day_not_utc,
+        test_high_leverage_skills_leave_out_the_retired_registry_skill,
     ]
     missing = _unregistered_test_names(globals(), tests)
     check(not missing, f"all module-level test_* callables are registered in main() (missing: {missing})")
